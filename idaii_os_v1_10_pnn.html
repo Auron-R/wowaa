@@ -1607,6 +1607,15 @@
         return zones;
       }
 
+      function getSystemZoneColor(zone) {
+        if (zone.extreme) return 'rgba(190, 120, 255, 0.95)';
+        if (zone.severity === 'DANGER') return 'rgba(255, 75, 75, 0.82)';
+        if (zone.severity === 'CAUTION') return 'rgba(255, 174, 64, 0.78)';
+        if (zone.category === 'GOLDILOCKS ZONE') return 'rgba(100, 230, 120, 0.78)';
+        if (zone.category === 'ASTEROID BELT') return 'rgba(255, 218, 112, 0.68)';
+        return 'rgba(92, 225, 230, 0.68)';
+      }
+
       function generateSystemZones(star, starBody, planets, layout) {
         const zones = [];
         const addZone = (zone) => {
@@ -1659,6 +1668,20 @@
             severity: 'CAUTION'
           });
         }
+
+        const goldilocksInnerAU = radiusForFlux(star.luminositySolar, 1.1);
+        const goldilocksOuterAU = radiusForFlux(star.luminositySolar, 0.35);
+        addZone({
+          shape: 'annulus',
+          centerBodyId: starBody.id,
+          innerRadius: goldilocksInnerAU * AU_U,
+          outerRadius: goldilocksOuterAU * AU_U,
+          inclination: layout.diskInclination,
+          ascendingNode: layout.diskAscendingNode,
+          category: 'GOLDILOCKS ZONE',
+          label: `${star.name} GOLDILOCKS ZONE`,
+          severity: 'INFO'
+        });
 
         const beltCenterAU = Math.min(
           layout.outerAU * 0.7,
@@ -5009,11 +5032,14 @@
             const text = document.createElement('span');
             text.className = 'navmap-zone-toggle-name';
             text.textContent = zone.label || zone.category || 'SYSTEM ZONE';
+            const zoneColor = getSystemZoneColor(zone);
+            text.style.color = zoneColor;
 
             const visibilityLabel = document.createElement('label');
             visibilityLabel.className = 'navmap-zone-toggle-option';
             const visibilityCheckbox = document.createElement('input');
             visibilityCheckbox.type = 'checkbox';
+            visibilityCheckbox.style.accentColor = zoneColor;
             visibilityCheckbox.checked = !hiddenSystemZoneIds.has(zone.id);
             visibilityCheckbox.disabled = Boolean(zone.extreme);
             visibilityCheckbox.setAttribute('aria-label', `Show ${zone.label || zone.category} boundary`);
@@ -5033,6 +5059,7 @@
             nameLabel.className = 'navmap-zone-toggle-option';
             const nameCheckbox = document.createElement('input');
             nameCheckbox.type = 'checkbox';
+            nameCheckbox.style.accentColor = zoneColor;
             nameCheckbox.checked = !hiddenSystemZoneNameIds.has(zone.id);
             nameCheckbox.setAttribute('aria-label', `Show ${zone.label || zone.category} name`);
             nameCheckbox.title = 'Show or hide this zone name';
@@ -6563,15 +6590,7 @@
             if (!centerBody) continue;
 
             const center = { x: centerBody.x, y: centerBody.y, z: centerBody.z };
-            const strokeColor = zone.extreme
-              ? 'rgba(190, 120, 255, 0.95)'
-              : zone.severity === 'DANGER'
-                ? 'rgba(255, 75, 75, 0.82)'
-                : zone.severity === 'CAUTION'
-                  ? 'rgba(255, 174, 64, 0.78)'
-                  : zone.category === 'ASTEROID BELT'
-                    ? 'rgba(255, 218, 112, 0.68)'
-                    : 'rgba(92, 225, 230, 0.68)';
+            const strokeColor = getSystemZoneColor(zone);
             ctx.strokeStyle = strokeColor;
             ctx.fillStyle = strokeColor;
             ctx.lineWidth = zone.extreme ? 1.6 : 1.15;
