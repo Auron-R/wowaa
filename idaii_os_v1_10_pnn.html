@@ -583,15 +583,41 @@
 
     .navmap-top-controls {
       position: absolute;
-      top: 6px;
+      top: auto;
+      bottom: 6px;
+      left: 6px;
       right: 6px;
       display: flex;
-      align-items: center;
+      flex-direction: column;
+      align-items: flex-start;
       gap: 4px;
       z-index: 6;
+      max-height: 40%;
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+
+    .navmap-control-row {
+      display: flex;
       flex-wrap: wrap;
-      justify-content: flex-end;
-      max-width: calc(100% - 190px);
+      align-items: center;
+      gap: 4px;
+      width: 100%;
+      max-width: 100%;
+    }
+
+    .navmap-camera-controls {
+      flex: 0 0 auto;
+    }
+
+    .navmap-category-controls {
+      flex: 0 1 auto;
+      align-items: flex-start;
+    }
+
+    .navmap-category-controls > * {
+      flex: 0 1 auto;
+      min-width: 0;
     }
 
     .navmap-reps-box {
@@ -604,6 +630,66 @@
       color: #FFFFFF;
       font-family: 'Courier New', Courier, monospace;
       font-size: 9px;
+    }
+
+    .navmap-zone-panel {
+      position: absolute;
+      top: 34px;
+      right: 6px;
+      width: 280px;
+      max-width: calc(100% - 12px);
+      max-height: 45%;
+      overflow: auto;
+      padding: 5px 6px;
+      border: 1px solid #FFFFFF;
+      background-color: rgba(0, 0, 0, 0.96);
+      color: #FFFFFF;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 9px;
+      z-index: 9;
+      display: none;
+    }
+
+    .navmap-zone-panel.active {
+      display: block;
+    }
+
+    .navmap-zone-panel-title {
+      padding-bottom: 3px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.55);
+      color: #be78ff;
+      font-weight: bold;
+    }
+
+    .navmap-zone-toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+      line-height: 1.25;
+    }
+
+    .navmap-zone-toggle-name {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .navmap-zone-toggle-option {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+
+    .navmap-zone-toggle-row input {
+      flex: 0 0 auto;
+      accent-color: #be78ff;
+    }
+
+    .navmap-zone-toggle-option:last-child input {
+      accent-color: #FFFFFF;
     }
 
     .navmap-reps-input {
@@ -634,7 +720,7 @@
 
     .navmap-orbit-status {
       position: absolute;
-      bottom: 6px;
+      bottom: 42px;
       left: 6px;
       padding: 2px 6px;
       border: 1px solid #5ce1e6;
@@ -716,7 +802,7 @@
 
     .navmap-node-panel {
       position: absolute;
-      bottom: 6px;
+      bottom: 64px;
       right: 6px;
       width: 264px;
       max-width: calc(100% - 12px);
@@ -1180,6 +1266,9 @@
         ship: ShipState,
         aiName: 'IDAII',
         systemName: 'TESTER',
+        selectedStarType: 'main-sequence-g',
+        generatedStar: null,
+        systemZones: [],
         bodies: [],
         precisionZones: [],
         manualPrecisionZones: [],
@@ -1310,8 +1399,12 @@
           y,
           z,
           mass,
-          radius
+          radius,
+          isStar: spec.isStar === true
         };
+        if (spec.starType) body.starType = String(spec.starType);
+        if (spec.bodyType) body.bodyType = String(spec.bodyType);
+        if (spec.planetClass) body.planetClass = String(spec.planetClass);
         if (spec.orbit) body.orbit = spec.orbit;
         if (Number.isFinite(Number(spec.gmM3S2)) && Number(spec.gmM3S2) >= 0) {
           body.gmM3S2 = Number(spec.gmM3S2);
@@ -1326,6 +1419,10 @@
 
       OSState.addBody = addBody;
       window.addNavBody = addBody;
+
+      function isStarBody(body) {
+        return Boolean(body && (body.isStar || body.name === 'SUN'));
+      }
 
       // JPL SSD satellite elements (ssd.jpl.nasa.gov/sats/elem/), accessed 2026-12-02.
       // Physical measurements come from ssd.jpl.nasa.gov/sats/phys_par/.
@@ -1359,11 +1456,423 @@
         "SATURN:IAPETUS": {"gmKm3S2":120.51511,"radiusKm":734.3},
       };
 
+      const STAR_TYPE_PROFILES = {
+        'red-dwarf': { mass: [0.08, 0.5], kind: 'main-sequence' },
+        'orange-dwarf': { mass: [0.45, 0.8], kind: 'main-sequence' },
+        'yellow-dwarf': { mass: [0.8, 1.04], kind: 'main-sequence' },
+        'brown-dwarf': { mass: [0.013, 0.075], kind: 'brown-dwarf' },
+        'white-dwarf': { mass: [0.5, 1.3], kind: 'white-dwarf' },
+        'neutron-star': { mass: [1.1, 2.3], kind: 'compact' },
+        pulsar: { mass: [1.1, 2.3], kind: 'compact' },
+        magnetar: { mass: [1.2, 2.3], kind: 'compact' },
+        'black-hole': { mass: [3, 30], kind: 'black-hole' },
+        'wolf-rayet': { mass: [8, 25], kind: 'wolf-rayet' },
+        'main-sequence-o': { mass: [16, 80], kind: 'main-sequence' },
+        'main-sequence-b': { mass: [2.1, 16], kind: 'main-sequence' },
+        'main-sequence-a': { mass: [1.4, 2.1], kind: 'main-sequence' },
+        'main-sequence-f': { mass: [1.04, 1.4], kind: 'main-sequence' },
+        'main-sequence-g': { mass: [0.8, 1.04], kind: 'main-sequence' },
+        'main-sequence-k': { mass: [0.45, 0.8], kind: 'main-sequence' },
+        'main-sequence-m': { mass: [0.08, 0.45], kind: 'main-sequence' }
+      };
+
+      function randomInRange(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      function randomLogRange(min, max) {
+        return Math.exp(randomInRange(Math.log(min), Math.log(max)));
+      }
+
+      function generateRandomStarName() {
+        const firstParts = ['Astra', 'Vela', 'Kora', 'Nexa', 'Tavi', 'Sora', 'Mira', 'Elya'];
+        const secondParts = ['nor', 'thil', 'vex', 'rion', 'dara', 'lune', 'mora', 'phos'];
+        const first = firstParts[Math.floor(Math.random() * firstParts.length)];
+        const second = secondParts[Math.floor(Math.random() * secondParts.length)];
+        const catalogNumber = Math.floor(randomInRange(1000, 10000));
+        return `MW-${first}${second}-${catalogNumber}`.toUpperCase();
+      }
+
+      function generateStarParameters(requestedType) {
+        let type = requestedType;
+        if (type === 'main-sequence') {
+          const roll = Math.random() * 100;
+          type = roll < 76 ? 'main-sequence-m'
+            : roll < 88 ? 'main-sequence-k'
+              : roll < 95 ? 'main-sequence-g'
+                : roll < 98 ? 'main-sequence-f'
+                  : roll < 99.5 ? 'main-sequence-a'
+                    : roll < 99.95 ? 'main-sequence-b' : 'main-sequence-o';
+        }
+        const profile = STAR_TYPE_PROFILES[type];
+        if (!profile) return null;
+
+        const massSolar = randomInRange(profile.mass[0], profile.mass[1]);
+        const solarRadiusKm = 695700;
+        let radiusKm;
+        let luminositySolar;
+        if (profile.kind === 'main-sequence') {
+          radiusKm = solarRadiusKm * Math.pow(massSolar, 0.8);
+          luminositySolar = massSolar < 0.43
+            ? 0.23 * Math.pow(massSolar, 2.3)
+            : Math.pow(massSolar, 3.5);
+        } else if (profile.kind === 'brown-dwarf') {
+          radiusKm = solarRadiusKm * randomInRange(0.08, 0.12);
+          luminositySolar = randomLogRange(0.00001, 0.01);
+        } else if (profile.kind === 'white-dwarf') {
+          radiusKm = solarRadiusKm * randomInRange(0.008, 0.02);
+          luminositySolar = randomLogRange(0.0001, 0.1);
+        } else if (profile.kind === 'compact') {
+          radiusKm = randomInRange(10, 14);
+          luminositySolar = randomLogRange(0.000001, 0.01);
+        } else if (profile.kind === 'black-hole') {
+          const schwarzschildRadiusMetres = (2 * G_CONST * massSolar * 1.98847e30) / (299792458 ** 2);
+          radiusKm = schwarzschildRadiusMetres / 1000;
+          luminositySolar = randomLogRange(0.000001, 0.01);
+        } else {
+          radiusKm = solarRadiusKm * randomInRange(1, 10);
+          luminositySolar = randomLogRange(10000, 1000000);
+        }
+
+        let highEnergyLuminositySolar;
+        if (type === 'magnetar') {
+          highEnergyLuminositySolar = randomLogRange(1e-5, 1e-2);
+        } else if (type === 'pulsar') {
+          highEnergyLuminositySolar = randomLogRange(1e-7, 1e-3);
+        } else if (type === 'neutron-star') {
+          highEnergyLuminositySolar = randomLogRange(1e-9, 1e-5);
+        } else if (profile.kind === 'white-dwarf') {
+          highEnergyLuminositySolar = luminositySolar * randomInRange(0.01, 0.2);
+        } else if (profile.kind === 'wolf-rayet') {
+          highEnergyLuminositySolar = luminositySolar * randomInRange(0.05, 0.3);
+        } else if (profile.kind === 'main-sequence' && massSolar >= 16) {
+          highEnergyLuminositySolar = luminositySolar * randomInRange(0.01, 0.1);
+        } else if (profile.kind === 'main-sequence' && massSolar >= 2) {
+          highEnergyLuminositySolar = luminositySolar * randomInRange(0.001, 0.02);
+        } else {
+          highEnergyLuminositySolar = luminositySolar * randomLogRange(1e-5, 1e-2);
+        }
+
+        const star = {
+          name: generateRandomStarName(),
+          type,
+          kind: profile.kind,
+          massSolar,
+          radiusKm,
+          luminositySolar,
+          highEnergyLuminositySolar
+        };
+        if (type === 'pulsar' || type === 'magnetar') {
+          star.spinPeriodSeconds = type === 'magnetar'
+            ? randomInRange(2, 12)
+            : randomLogRange(0.03, 1);
+          star.magneticAxisInclination = Math.acos(randomInRange(-1, 1));
+          star.magneticAxisAscendingNode = randomInRange(0, 2 * Math.PI);
+        }
+        return star;
+      }
+
+      function generateExtremeHazardZones(bodies) {
+        const zones = [];
+        for (const body of bodies) {
+          if (!body) continue;
+
+          const gravityLimitRadius = Math.sqrt(getBodyMu(body) / MAX_THRUST_ACCEL);
+          if (Number.isFinite(gravityLimitRadius) && gravityLimitRadius > (Number(body.radius) || 0)) {
+            zones.push({
+              id: `EXTREME-GRAVITY-${body.id}`,
+              shape: 'sphere',
+              centerBodyId: body.id,
+              radius: gravityLimitRadius,
+              category: 'EXTREME GRAVITY',
+              label: `EXTREME: ${body.name} GRAVITY WELL (g > MAX THRUST)`,
+              severity: 'EXTREME',
+              extreme: true
+            });
+          }
+
+          if (body.starType === 'black-hole' && Number.isFinite(body.radius) && body.radius > 0) {
+            zones.push({
+              id: `EVENT-HORIZON-${body.id}`,
+              shape: 'sphere',
+              centerBodyId: body.id,
+              radius: body.radius,
+              category: 'EVENT HORIZON',
+              label: `EXTREME: ${body.name} EVENT HORIZON`,
+              severity: 'EXTREME',
+              extreme: true
+            });
+          }
+        }
+        return zones;
+      }
+
+      function generateSystemZones(star, starBody, planets, layout) {
+        const zones = [];
+        const addZone = (zone) => {
+          zones.push({ id: `ZONE-${zones.length + 1}`, ...zone });
+        };
+        const starRadiusAU = star.radiusKm / 149597870.7;
+        // Model heat and high-energy exposure bands from inverse-square flux instead of fixed AU cutoffs.
+        const radiusForFlux = (luminositySolar, thresholdSolarFlux) => Math.min(
+          layout.outerAU,
+          Math.max(starRadiusAU, Math.sqrt(Math.max(0, luminositySolar) / thresholdSolarFlux))
+        );
+        const heatDangerRadiusAU = radiusForFlux(star.luminositySolar, 10);
+        const heatWarningRadiusAU = radiusForFlux(star.luminositySolar, 2);
+        const radiationDangerRadiusAU = radiusForFlux(star.highEnergyLuminositySolar, 10);
+        const radiationWarningRadiusAU = radiusForFlux(star.highEnergyLuminositySolar, 0.1);
+
+        addZone({
+          shape: 'sphere',
+          centerBodyId: starBody.id,
+          radius: heatDangerRadiusAU * AU_U,
+          category: 'HEAT DANGER',
+          label: `DANGER: ${star.name} HEAT ZONE`,
+          severity: 'DANGER'
+        });
+        if (heatWarningRadiusAU > heatDangerRadiusAU) {
+          addZone({
+            shape: 'sphere',
+            centerBodyId: starBody.id,
+            radius: heatWarningRadiusAU * AU_U,
+            category: 'HEAT WARNING',
+            label: `CAUTION: ${star.name} HIGH HEAT`,
+            severity: 'CAUTION'
+          });
+        }
+        addZone({
+          shape: 'sphere',
+          centerBodyId: starBody.id,
+          radius: radiationDangerRadiusAU * AU_U,
+          category: 'RADIATION DANGER',
+          label: `DANGER: ${star.name} HIGH-ENERGY RADIATION`,
+          severity: 'DANGER'
+        });
+        if (radiationWarningRadiusAU > radiationDangerRadiusAU) {
+          addZone({
+            shape: 'sphere',
+            centerBodyId: starBody.id,
+            radius: radiationWarningRadiusAU * AU_U,
+            category: 'RADIATION WARNING',
+            label: `CAUTION: ${star.name} HIGH-ENERGY RADIATION`,
+            severity: 'CAUTION'
+          });
+        }
+
+        const beltCenterAU = Math.min(
+          layout.outerAU * 0.7,
+          Math.max(layout.innerAU * 2, layout.frostLineAU)
+        );
+        const beltInnerAU = beltCenterAU * 0.88;
+        const beltOuterAU = Math.min(layout.outerAU, beltCenterAU * 1.12);
+        addZone({
+          shape: 'annulus',
+          centerBodyId: starBody.id,
+          innerRadius: beltInnerAU * AU_U,
+          outerRadius: beltOuterAU * AU_U,
+          inclination: layout.diskInclination,
+          ascendingNode: layout.diskAscendingNode,
+          category: 'ASTEROID BELT',
+          label: `${star.name} ASTEROID BELT`,
+          severity: 'INFO'
+        });
+
+        const debrisInnerAU = Math.min(
+          layout.outerAU * 0.92,
+          Math.max(beltOuterAU * 1.25, ...planets.map((planet) => (planet.orbit.a / AU_U) * 1.08))
+        );
+        const debrisOuterAU = layout.outerAU * 0.98;
+        if (debrisOuterAU > debrisInnerAU * 1.05) {
+          addZone({
+            shape: 'annulus',
+            centerBodyId: starBody.id,
+            innerRadius: debrisInnerAU * AU_U,
+            outerRadius: debrisOuterAU * AU_U,
+            inclination: layout.diskInclination,
+            ascendingNode: layout.diskAscendingNode,
+            category: 'DEBRIS FIELD',
+            label: `CAUTION: ${star.name} DEBRIS FIELD`,
+            severity: 'CAUTION'
+          });
+        }
+
+        planets.forEach((planet) => {
+          addZone({
+            shape: 'sphere',
+            centerBodyId: planet.id,
+            radius: planet.radius * (planet.planetClass === 'GAS GIANT' ? 1.2 : 1.08),
+            category: 'ATMOSPHERE',
+            label: `${planet.name} ATMOSPHERE`,
+            severity: 'INFO'
+          });
+        });
+
+        if (star.type === 'pulsar' || star.type === 'magnetar') {
+          const lightCylinderAU = (299792458 * star.spinPeriodSeconds)
+            / (2 * Math.PI * 149597870700);
+          const magneticDangerLengthAU = Math.min(layout.outerAU, lightCylinderAU * 2);
+          const magneticWarningLengthAU = Math.min(layout.outerAU, lightCylinderAU * 10);
+          const magneticHalfAngle = clampVal(0.1 / Math.sqrt(star.spinPeriodSeconds), 0.05, 0.5);
+          const magneticAxis = {
+            axisInclination: star.magneticAxisInclination,
+            axisAscendingNode: star.magneticAxisAscendingNode
+          };
+          addZone({
+            shape: 'polar-cone',
+            centerBodyId: starBody.id,
+            length: magneticDangerLengthAU * AU_U,
+            halfAngle: magneticHalfAngle,
+            ...magneticAxis,
+            category: 'MAGNETIC DANGER',
+            label: `DANGER: ${star.name} MAGNETIC POLES`,
+            severity: 'DANGER'
+          });
+          if (magneticWarningLengthAU > magneticDangerLengthAU) {
+            addZone({
+              shape: 'polar-cone',
+              centerBodyId: starBody.id,
+              length: magneticWarningLengthAU * AU_U,
+              halfAngle: Math.min(Math.PI / 3, magneticHalfAngle * 1.6),
+              ...magneticAxis,
+              category: 'MAGNETIC WARNING',
+              label: `CAUTION: ${star.name} MAGNETIC POLES`,
+              severity: 'CAUTION'
+            });
+          }
+        }
+
+        zones.push(...generateExtremeHazardZones([starBody, ...planets]));
+        OSState.systemZones = zones;
+        return zones;
+      }
+
+      function generatePlanetarySystem(star) {
+        OSState.bodies.length = 0;
+        OSState.precisionZones.length = 0;
+        OSState.manualPrecisionZones.length = 0;
+        OSState.ship.selectedNavBodyId = null;
+        const solarMassKg = 1.98847e30;
+        const earthMassKg = 5.9722e24;
+        const earthRadiusKm = 6371;
+        const diskFraction = star.kind === 'compact' || star.kind === 'black-hole' || star.kind === 'white-dwarf'
+          ? randomLogRange(1e-8, 1e-4)
+          : star.kind === 'wolf-rayet'
+            ? randomLogRange(1e-7, 1e-3)
+            : randomLogRange(0.001, star.kind === 'brown-dwarf' ? 0.03 : 0.05);
+        const diskMassEarth = (star.massSolar * solarMassKg * diskFraction) / earthMassKg;
+        const solidFraction = randomInRange(0.005, 0.02);
+        const solidMassEarth = diskMassEarth * solidFraction;
+        const desiredCount = Math.floor(randomInRange(2, 9));
+        const minSolidMassEarth = star.kind === 'compact' || star.kind === 'black-hole' ? 0.02 : 0.01;
+        const possibleCount = solidMassEarth >= minSolidMassEarth
+          ? Math.min(desiredCount, Math.max(1, Math.floor(solidMassEarth / minSolidMassEarth)))
+          : 0;
+        const frostLineAU = Math.max(0.03, 2.7 * Math.sqrt(star.luminositySolar));
+        const innerAU = Math.max(0.015, 0.03 * Math.sqrt(Math.max(0.0001, star.luminositySolar)));
+        const outerAU = Math.min(150, Math.max(innerAU * 12, 40 * Math.sqrt(star.massSolar)));
+        const orbitSlots = [];
+        let nextOrbitAU = randomLogRange(innerAU, Math.min(outerAU, innerAU * 2.5));
+        for (let i = 0; i < possibleCount && nextOrbitAU <= outerAU; i++) {
+          orbitSlots.push(nextOrbitAU);
+          nextOrbitAU *= randomInRange(1.45, 1.9);
+        }
+        const weights = Array.from({ length: orbitSlots.length }, () => randomLogRange(0.25, 4));
+        const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+        const hasStrongMagneticField = star.type === 'pulsar' || star.type === 'magnetar';
+        const diskInclination = star.kind === 'compact'
+          ? randomInRange(hasStrongMagneticField ? 0.35 : 0.15, hasStrongMagneticField ? 1.2 : 0.8)
+          : randomInRange(0.01, 0.12);
+        const diskAscendingNode = randomInRange(0, 2 * Math.PI);
+        const orbitalPlaneSpread = star.kind === 'compact'
+          ? (hasStrongMagneticField ? 0.35 : 0.15)
+          : 0.03;
+        const starMassKg = star.massSolar * solarMassKg;
+        const starGm = G_CONST * starMassKg;
+        const sun = addBody({
+          x: 0, y: 0, z: 0, mass: starMassKg, gmM3S2: starGm,
+          radius: star.radiusKm / 1000, name: star.name, isStar: true, starType: star.type, bodyType: 'star'
+        });
+        const starMuWorld = getBodyMu(sun);
+
+        let planetNumber = 0;
+        const generatedPlanets = [];
+        orbitSlots.forEach((orbitAU, index) => {
+          const share = weights[index] / totalWeight;
+          const allocatedDiskEarth = diskMassEarth * share;
+          const allocatedSolidEarth = solidMassEarth * share;
+          const diskLifetimeFactor = Math.min(1, 2 / Math.sqrt(star.massSolar));
+          const canAccreteGas = orbitAU >= frostLineAU
+            && allocatedSolidEarth >= 5
+            && Math.random() < (star.kind === 'wolf-rayet' ? 0.08 : 0.38 * diskLifetimeFactor);
+          const massEarth = canAccreteGas
+            ? Math.min(allocatedDiskEarth, allocatedSolidEarth * randomInRange(10, 100))
+            : allocatedSolidEarth;
+          if (massEarth < minSolidMassEarth) return;
+
+          const isGasGiant = canAccreteGas && massEarth >= 10;
+          const radiusEarth = isGasGiant
+            ? Math.min(12, 3.5 + 3.5 * Math.log10(massEarth / 10))
+            : Math.max(0.1, Math.min(2.5, Math.pow(massEarth, 0.27)));
+          const a = orbitAU * AU_U;
+          const eccentricity = randomInRange(0, 0.12);
+          const massKg = massEarth * earthMassKg;
+          planetNumber += 1;
+          const planetClass = isGasGiant ? 'GAS GIANT' : massEarth >= 2 ? 'SUPER-EARTH' : 'TERRESTRIAL';
+          const generatedPlanet = addBody({
+            x: 0,
+            y: 0,
+            z: 0,
+            name: `${star.name} ${String.fromCharCode(97 + planetNumber)}`,
+            mass: massKg,
+            gmM3S2: G_CONST * massKg,
+            radius: (earthRadiusKm * radiusEarth) / 1000,
+            bodyType: 'planet',
+            planetClass,
+            orbit: {
+              a,
+              e: eccentricity,
+              argPeriapsis: randomInRange(0, 2 * Math.PI),
+              meanAnomaly0: randomInRange(0, 2 * Math.PI),
+              inclination: Math.max(0.005, diskInclination + randomInRange(-orbitalPlaneSpread, orbitalPlaneSpread)),
+              ascendingNode: diskAscendingNode + randomInRange(-orbitalPlaneSpread, orbitalPlaneSpread),
+              n: Math.sqrt(starMuWorld / (a * a * a)),
+              parent: sun
+            }
+          });
+          if (generatedPlanet) generatedPlanets.push(generatedPlanet);
+        });
+
+        const zones = generateSystemZones(star, sun, generatedPlanets, {
+          innerAU,
+          outerAU,
+          frostLineAU,
+          diskInclination,
+          diskAscendingNode
+        });
+        OSState.ship.selectedNavBodyId = sun.id;
+        updateBodiesAt(OSState.bodies, 0);
+        notifyBodiesChanged();
+        return {
+          diskFraction,
+          diskMassEarth,
+          planetCount: planetNumber,
+          starName: star.name,
+          zoneCount: zones.length,
+          starMassSolar: star.massSolar
+        };
+      }
+
       // Real-scale solar system: Sun fixed at the origin; JPL satellite elements orbit their parent bodies.
       function buildSolarSystem() {
         OSState.bodies.length = 0;
+        OSState.precisionZones.length = 0;
+        OSState.manualPrecisionZones.length = 0;
+        OSState.systemZones = [];
+        OSState.generatedStar = null;
         const add = (name, gmM3S2, radiusKm, orbit) => addBody({
-          x: 0, y: 0, z: 0, mass: gmM3S2 / G_CONST, gmM3S2, radius: radiusKm / 1000, name, orbit
+          x: 0, y: 0, z: 0, mass: gmM3S2 / G_CONST, gmM3S2, radius: radiusKm / 1000,
+          name, orbit, isStar: name === 'SUN', bodyType: name === 'SUN' ? 'star' : 'planet'
         });
         const sun = add('SUN', SUN_GM, 695700, null);
         const planets = [
@@ -1413,6 +1922,7 @@
             }
           });
         });
+        OSState.systemZones = generateExtremeHazardZones(OSState.bodies);
         const earth = parentBodies.get('EARTH');
         if (earth) OSState.ship.selectedNavBodyId = earth.id;
         updateBodiesAt(OSState.bodies, 0);
@@ -1422,8 +1932,13 @@
       // Spawn in the middle of the (empty) asteroid belt on a circular heliocentric orbit.
       function spawnInAsteroidBelt() {
         const ship = OSState.ship;
-        const sun = OSState.bodies.find((b) => b && b.name === 'SUN');
-        const a = 2.7 * AU_U;
+        const sun = OSState.bodies.find(isStarBody);
+        const belt = OSState.systemZones.find((zone) => zone.category === 'ASTEROID BELT');
+        let a = 2.7 * AU_U;
+        if (belt && Number.isFinite(belt.innerRadius) && Number.isFinite(belt.outerRadius)
+          && belt.outerRadius > belt.innerRadius) {
+          a = (belt.innerRadius + belt.outerRadius) * 0.5;
+        }
         const th = 215 * DEG2RAD;
         const vc = sun ? Math.sqrt(getBodyMu(sun) / a) : 0.018;
         ship.pos = { x: a * Math.cos(th), y: 0, z: a * Math.sin(th) };
@@ -4276,6 +4791,10 @@
 
         const topControls = document.createElement('div');
         topControls.className = 'navmap-top-controls';
+        const cameraControls = document.createElement('div');
+        cameraControls.className = 'navmap-control-row navmap-camera-controls';
+        const categoryControls = document.createElement('div');
+        categoryControls.className = 'navmap-control-row navmap-category-controls';
 
         const pauseBanner = document.createElement('div');
         pauseBanner.className = 'navmap-pause-banner';
@@ -4287,12 +4806,26 @@
         resumeBtn.textContent = 'ARM ALL & RESUME';
         pauseBanner.appendChild(pauseText);
         pauseBanner.appendChild(resumeBtn);
-        topControls.appendChild(pauseBanner);
 
         // Orbit & Tidal Lock Controls Box
         const astrogBox = document.createElement('div');
         astrogBox.className = 'navmap-reps-box';
         astrogBox.style.flexWrap = 'wrap';
+
+        const cameraFocusLabel = document.createElement('span');
+        cameraFocusLabel.textContent = 'CAM FOCUS';
+        const cameraFocusSelect = document.createElement('select');
+        cameraFocusSelect.className = 'navmap-body-select';
+        cameraFocusSelect.style.maxWidth = '180px';
+        cameraFocusSelect.title = 'Choose a camera focus: follow the ship, keep a free fixed point, or track a celestial body';
+        cameraFocusSelect.setAttribute('aria-label', 'Camera focus');
+        let cameraFocusMode = 'ship';
+        let cameraFocusBodyId = null;
+        let freeCameraPosition = {
+          x: Number(OSState.ship.pos.x) || 0,
+          y: Number(OSState.ship.pos.y) || 0,
+          z: Number(OSState.ship.pos.z) || 0
+        };
 
         const bodySel = document.createElement('select');
         bodySel.className = 'navmap-body-select';
@@ -4359,14 +4892,18 @@
         astrogBox.appendChild(altLabel);
         astrogBox.appendChild(altInput);
         astrogBox.appendChild(orbitPlanBtn);
-        astrogBox.appendChild(horizonLabel);
-        astrogBox.appendChild(encounterHorizonInput);
-        astrogBox.appendChild(zoneLabel);
-        astrogBox.appendChild(zoneRadiusInput);
-        astrogBox.appendChild(setZoneBtn);
-        astrogBox.appendChild(autoZoneBtn);
-        astrogBox.appendChild(tidalLockBtn);
-        topControls.appendChild(astrogBox);
+
+        const encounterBox = document.createElement('div');
+        encounterBox.className = 'navmap-reps-box';
+        encounterBox.appendChild(horizonLabel);
+        encounterBox.appendChild(encounterHorizonInput);
+
+        const precisionZoneBox = document.createElement('div');
+        precisionZoneBox.className = 'navmap-reps-box';
+        precisionZoneBox.appendChild(zoneLabel);
+        precisionZoneBox.appendChild(zoneRadiusInput);
+        precisionZoneBox.appendChild(setZoneBtn);
+        precisionZoneBox.appendChild(autoZoneBtn);
 
         // Path Repetitions Box
         const repsBox = document.createElement('div');
@@ -4382,14 +4919,52 @@
         repsInput.setAttribute('aria-label', 'Blue path repetitions');
         repsBox.appendChild(repsLabel);
         repsBox.appendChild(repsInput);
-        topControls.appendChild(repsBox);
+
         const recenterBtn = document.createElement('button');
         recenterBtn.type = 'button';
         recenterBtn.className = 'navmap-small-btn';
         recenterBtn.textContent = 'RECENTER';
-        recenterBtn.title = 'Snap the view back onto the ship (C). Pan: arrow keys or right-drag. Shift+arrows rotate.';
+        recenterBtn.title = 'Center the current camera focus (C). Pan: arrow keys or right-drag. Shift+arrows rotate.';
         recenterBtn.addEventListener('click', () => { pan.x = 0; pan.y = 0; pan.z = 0; });
-        topControls.appendChild(recenterBtn);
+
+        const zoneToggleBtn = document.createElement('button');
+        zoneToggleBtn.type = 'button';
+        zoneToggleBtn.className = 'navmap-small-btn';
+        zoneToggleBtn.textContent = 'ZONES';
+        zoneToggleBtn.title = 'Toggle hazard-zone visibility controls';
+        zoneToggleBtn.setAttribute('aria-expanded', 'false');
+
+        astrogBox.appendChild(tidalLockBtn);
+        cameraControls.appendChild(cameraFocusLabel);
+        cameraControls.appendChild(cameraFocusSelect);
+        cameraControls.appendChild(recenterBtn);
+        cameraControls.appendChild(zoneToggleBtn);
+        cameraControls.appendChild(pauseBanner);
+        categoryControls.appendChild(astrogBox);
+        categoryControls.appendChild(encounterBox);
+        categoryControls.appendChild(precisionZoneBox);
+        categoryControls.appendChild(repsBox);
+        topControls.appendChild(cameraControls);
+        topControls.appendChild(categoryControls);
+
+        const zonePanel = document.createElement('div');
+        zonePanel.className = 'navmap-zone-panel';
+        const zonePanelTitle = document.createElement('div');
+        zonePanelTitle.className = 'navmap-zone-panel-title';
+        zonePanelTitle.textContent = 'HAZARD ZONE VISIBILITY';
+        zonePanel.appendChild(zonePanelTitle);
+        const zonePanelRows = document.createElement('div');
+        zonePanel.appendChild(zonePanelRows);
+        const hiddenSystemZoneIds = new Set();
+        const hiddenSystemZoneNameIds = new Set();
+        let zoneControlSignature = '';
+
+        const onZoneToggle = () => {
+          const isOpen = zonePanel.classList.toggle('active');
+          zoneToggleBtn.setAttribute('aria-expanded', String(isOpen));
+        };
+        zoneToggleBtn.addEventListener('click', onZoneToggle);
+        viewport.appendChild(zonePanel);
         viewport.appendChild(topControls);
 
         const orbitStatusBanner = document.createElement('div');
@@ -4406,6 +4981,75 @@
           orbitStatusTimer = setTimeout(() => {
             orbitStatusBanner.classList.remove('active');
           }, 7000);
+        }
+
+        function refreshSystemZoneControls() {
+          const zones = Array.isArray(OSState.systemZones) ? OSState.systemZones : [];
+          const signature = zones.map((zone) =>
+            `${zone.id}:${zone.centerBodyId}:${zone.category}:${zone.shape}:${zone.radius || 0}:${zone.innerRadius || 0}:${zone.outerRadius || 0}:${zone.length || 0}:${zone.label || ''}`
+          ).join('|');
+          if (signature !== zoneControlSignature) {
+            hiddenSystemZoneIds.clear();
+            hiddenSystemZoneNameIds.clear();
+            zoneControlSignature = signature;
+          }
+          zonePanelRows.innerHTML = '';
+
+          if (zones.length === 0) {
+            const emptyRow = document.createElement('div');
+            emptyRow.className = 'navmap-zone-toggle-row';
+            emptyRow.textContent = 'NO SYSTEM HAZARD ZONES';
+            zonePanelRows.appendChild(emptyRow);
+            return;
+          }
+
+          for (const zone of zones) {
+            const row = document.createElement('div');
+            row.className = 'navmap-zone-toggle-row';
+            const text = document.createElement('span');
+            text.className = 'navmap-zone-toggle-name';
+            text.textContent = zone.label || zone.category || 'SYSTEM ZONE';
+
+            const visibilityLabel = document.createElement('label');
+            visibilityLabel.className = 'navmap-zone-toggle-option';
+            const visibilityCheckbox = document.createElement('input');
+            visibilityCheckbox.type = 'checkbox';
+            visibilityCheckbox.checked = !hiddenSystemZoneIds.has(zone.id);
+            visibilityCheckbox.disabled = Boolean(zone.extreme);
+            visibilityCheckbox.setAttribute('aria-label', `Show ${zone.label || zone.category} boundary`);
+            visibilityCheckbox.title = zone.extreme
+              ? 'Extreme hazard boundaries are always visible'
+              : 'Show or hide this zone boundary';
+            visibilityCheckbox.addEventListener('change', () => {
+              if (visibilityCheckbox.checked) hiddenSystemZoneIds.delete(zone.id);
+              else hiddenSystemZoneIds.add(zone.id);
+            });
+            const visibilityText = document.createElement('span');
+            visibilityText.textContent = 'ZONE';
+            visibilityLabel.appendChild(visibilityCheckbox);
+            visibilityLabel.appendChild(visibilityText);
+
+            const nameLabel = document.createElement('label');
+            nameLabel.className = 'navmap-zone-toggle-option';
+            const nameCheckbox = document.createElement('input');
+            nameCheckbox.type = 'checkbox';
+            nameCheckbox.checked = !hiddenSystemZoneNameIds.has(zone.id);
+            nameCheckbox.setAttribute('aria-label', `Show ${zone.label || zone.category} name`);
+            nameCheckbox.title = 'Show or hide this zone name';
+            nameCheckbox.addEventListener('change', () => {
+              if (nameCheckbox.checked) hiddenSystemZoneNameIds.delete(zone.id);
+              else hiddenSystemZoneNameIds.add(zone.id);
+            });
+            const nameText = document.createElement('span');
+            nameText.textContent = 'NAME';
+            nameLabel.appendChild(nameCheckbox);
+            nameLabel.appendChild(nameText);
+
+            row.appendChild(text);
+            row.appendChild(visibilityLabel);
+            row.appendChild(nameLabel);
+            zonePanelRows.appendChild(row);
+          }
         }
 
         function refreshBodyDropdown() {
@@ -4442,6 +5086,36 @@
           syncPrecisionZoneControls();
         }
 
+        function refreshCameraFocusOptions() {
+          const currentValue = cameraFocusMode === 'body'
+            ? `body:${cameraFocusBodyId}`
+            : cameraFocusMode;
+          cameraFocusSelect.innerHTML = '';
+          [
+            ['ship', 'SHIP'],
+            ['free', 'FREE']
+          ].forEach(([value, label]) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            cameraFocusSelect.appendChild(option);
+          });
+          OSState.bodies.forEach((body) => {
+            const option = document.createElement('option');
+            option.value = `body:${body.id}`;
+            option.textContent = body.name;
+            cameraFocusSelect.appendChild(option);
+          });
+
+          const hasFocusBody = cameraFocusMode !== 'body' ||
+            OSState.bodies.some((body) => body && body.id === cameraFocusBodyId);
+          if (!hasFocusBody) {
+            cameraFocusMode = 'ship';
+            cameraFocusBodyId = null;
+          }
+          cameraFocusSelect.value = hasFocusBody ? currentValue : 'ship';
+        }
+
         const onBodySelChange = () => {
           const id = Number(bodySel.value) || null;
           OSState.ship.selectedNavBodyId = id;
@@ -4454,7 +5128,11 @@
         };
         bodySel.addEventListener('change', onBodySelChange);
         OSState.bodyListeners.push(refreshBodyDropdown);
+        OSState.bodyListeners.push(refreshSystemZoneControls);
+        OSState.bodyListeners.push(refreshCameraFocusOptions);
         refreshBodyDropdown();
+        refreshSystemZoneControls();
+        refreshCameraFocusOptions();
 
         function getSelectedTargetBody() {
           const id = Number(bodySel.value) || OSState.ship.selectedNavBodyId;
@@ -5072,7 +5750,8 @@
         let activePointerId = null;
         let activeButton = 0;
         const heldCamKeys = new Set();
-        const pan = { x: 0, y: 0, z: 0 }; // view-centre offset from the ship, world units
+        const pan = { x: 0, y: 0, z: 0 }; // view-centre offset from the selected focus, world units
+        const cameraViewOffset = { x: 0, y: 0, z: 0 };
         let lastCamKeyT = 0;
         let shiftHeld = false;
         let lastPointerX = 0;
@@ -5366,7 +6045,43 @@
           // world-space directions of camera right and camera up
           return { rx: cY, ry: 0, rz: sY, ux: sP * sY, uy: cP, uz: -sP * cY };
         }
+        function getCameraFocusPosition(ship) {
+          if (cameraFocusMode === 'free') return freeCameraPosition;
+          if (cameraFocusMode === 'body') {
+            const body = OSState.bodies.find((item) => item && item.id === cameraFocusBodyId);
+            if (body) return body;
+          }
+          return ship.pos;
+        }
+
         const recenterView = () => { pan.x = 0; pan.y = 0; pan.z = 0; };
+        const onCameraFocusChange = () => {
+          const value = cameraFocusSelect.value;
+          const ship = OSState.ship;
+          if (value === 'free') {
+            const currentFocus = getCameraFocusPosition(ship);
+            freeCameraPosition = {
+              x: currentFocus.x + pan.x,
+              y: currentFocus.y + pan.y,
+              z: currentFocus.z + pan.z
+            };
+            cameraFocusMode = 'free';
+            cameraFocusBodyId = null;
+            recenterView();
+          } else if (value === 'ship') {
+            cameraFocusMode = 'ship';
+            cameraFocusBodyId = null;
+            recenterView();
+          } else if (value.startsWith('body:')) {
+            const bodyId = Number(value.slice(5));
+            const body = OSState.bodies.find((item) => item && item.id === bodyId);
+            if (!body) return;
+            cameraFocusMode = 'body';
+            cameraFocusBodyId = bodyId;
+            recenterView();
+          }
+        };
+        cameraFocusSelect.addEventListener('change', onCameraFocusChange);
         const onCanvasContextMenu = (e) => e.preventDefault();
         const CAM_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
         const onCamKeyDown = (e) => {
@@ -5424,7 +6139,9 @@
         canvas.addEventListener('wheel', onWheel, { passive: false });
 
         function worldOffsetToCamSpace(ox, oy, oz, cosCamY, sinCamY, cosCamP, sinCamP) {
-          ox -= pan.x; oy -= pan.y; oz -= pan.z;
+          ox -= cameraViewOffset.x;
+          oy -= cameraViewOffset.y;
+          oz -= cameraViewOffset.z;
           const x1 = ox * cosCamY + oz * sinCamY;
           const z1 = -ox * sinCamY + oz * cosCamY;
           const y1 = oy;
@@ -5443,7 +6160,12 @@
 
         function localShipToCamSpace(lx, ly, lz, shipYawDeg, shipPitchDeg, shipRollDeg, cosCamY, sinCamY, cosCamP, sinCamP) {
           const w = rotateShipLocalToWorld(lx, ly, lz, shipYawDeg, shipPitchDeg, shipRollDeg);
-          return worldOffsetToCamSpace(w.x, w.y, w.z, cosCamY, sinCamY, cosCamP, sinCamP);
+          return worldOffsetToCamSpace(
+            w.x + cameraViewOffset.x,
+            w.y + cameraViewOffset.y,
+            w.z + cameraViewOffset.z,
+            cosCamY, sinCamY, cosCamP, sinCamP
+          );
         }
 
         function projectCamPoint(pt, fov, cx, cy) {
@@ -5578,9 +6300,10 @@
           const fineWeight = clampVal(1.0 - Math.max(0, (tierFrac - 0.55) / 0.45), 0, 1);
           const coarseWeight = clampVal(Math.max(0, (tierFrac - 0.35) / 0.65), 0, 1);
 
-          const posX = (Number(ship.pos.x) || 0) + pan.x;
-          const posY = (Number(ship.pos.y) || 0) + pan.y;
-          const posZ = (Number(ship.pos.z) || 0) + pan.z;
+          const focusPosition = getCameraFocusPosition(ship);
+          const posX = focusPosition.x + pan.x;
+          const posY = focusPosition.y + pan.y;
+          const posZ = focusPosition.z + pan.z;
 
           const grazingFade = clampVal(Math.abs(sinCamP) * 1.55 + 0.22, 0.22, 1.0);
           const diagPx = Math.hypot(width, height) * 0.68;
@@ -5598,13 +6321,15 @@
 
             const snappedX = Math.round(posX / cell) * cell;
             const snappedZ = Math.round(posZ / cell) * cell;
-            const shiftX = snappedX - posX;
-            const shiftZ = snappedZ - posZ;
+            const centerShiftX = snappedX - posX;
+            const centerShiftZ = snappedZ - posZ;
+            const gridOriginX = snappedX - ship.pos.x;
+            const gridOriginZ = snappedZ - ship.pos.z;
 
             const vStep = cell;
             const primaryPlaneIdx = Math.round(posY / vStep);
             const primaryPlaneY = primaryPlaneIdx * vStep;
-            const relPrimaryY = primaryPlaneY - posY;
+            const relPrimaryY = primaryPlaneY - ship.pos.y;
             const fracY = (posY - primaryPlaneY) / vStep;
 
             const planes = [];
@@ -5614,7 +6339,7 @@
             if (Math.abs(fracY) > 0.04) {
               const adjDir = fracY > 0 ? 1 : -1;
               const adjPlaneY = (primaryPlaneIdx + adjDir) * vStep;
-              const relAdjY = adjPlaneY - posY;
+              const relAdjY = adjPlaneY - ship.pos.y;
               const adjAlpha = clampVal(Math.abs(fracY) * 1.35 - 0.05, 0, 0.85);
               if (adjAlpha > 0.02) {
                 planes.push({ relY: relAdjY, weight: adjAlpha });
@@ -5630,12 +6355,12 @@
                 const axisOffset = i * cell;
                 const isMajorX = ((Math.round(snappedX / cell) + i) % 4 === 0);
 
-                const xWorld = shiftX + axisOffset;
+                const xWorld = gridOriginX + axisOffset;
                 for (let s = -subDivs; s < subDivs; s++) {
-                  const z0 = shiftZ + (s / subDivs) * extent;
-                  const z1 = shiftZ + ((s + 1) / subDivs) * extent;
-                  const zMid = 0.5 * (z0 + z1);
-                  const radialDist = Math.hypot(xWorld, zMid);
+                  const z0 = gridOriginZ + (s / subDivs) * extent;
+                  const z1 = gridOriginZ + ((s + 1) / subDivs) * extent;
+                  const zMid = centerShiftZ + ((s + 0.5) / subDivs) * extent;
+                  const radialDist = Math.hypot(centerShiftX + axisOffset, zMid);
                   const radialFade = clampVal(1.0 - radialDist / extent, 0, 1);
                   if (radialFade <= 0.02) continue;
 
@@ -5650,13 +6375,13 @@
                   );
                 }
 
-                const zWorld = shiftZ + axisOffset;
+                const zWorld = gridOriginZ + axisOffset;
                 const isMajorZ = ((Math.round(snappedZ / cell) + i) % 4 === 0);
                 for (let s = -subDivs; s < subDivs; s++) {
-                  const x0 = shiftX + (s / subDivs) * extent;
-                  const x1 = shiftX + ((s + 1) / subDivs) * extent;
-                  const xMid = 0.5 * (x0 + x1);
-                  const radialDist = Math.hypot(xMid, zWorld);
+                  const x0 = gridOriginX + (s / subDivs) * extent;
+                  const x1 = gridOriginX + ((s + 1) / subDivs) * extent;
+                  const xMid = centerShiftX + ((s + 0.5) / subDivs) * extent;
+                  const radialDist = Math.hypot(xMid, centerShiftZ + axisOffset);
                   const radialFade = clampVal(1.0 - radialDist / extent, 0, 1);
                   if (radialFade <= 0.02) continue;
 
@@ -5690,7 +6415,7 @@
             const body = OSState.bodies[i];
             const o = body && body.orbit;
             if (!o || !o.parent) continue;
-            const isSatellite = o.parent.name !== 'SUN';
+            const isSatellite = !isStarBody(o.parent);
             if (isSatellite && body.radius * 1000 < 50 && body.id !== ship.selectedNavBodyId) continue;
             const rPx = o.a / wupp;
             if (rPx < 5) continue;
@@ -5773,6 +6498,254 @@
           ctx.restore();
         }
 
+        const navLabelRects = [];
+
+        function drawOutlinedText(text, x, y, maxWidth) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
+          ctx.lineWidth = 2.5;
+          ctx.lineJoin = 'round';
+          if (Number.isFinite(maxWidth)) ctx.strokeText(text, x, y, maxWidth);
+          else ctx.strokeText(text, x, y);
+          if (Number.isFinite(maxWidth)) ctx.fillText(text, x, y, maxWidth);
+          else ctx.fillText(text, x, y);
+          ctx.restore();
+        }
+
+        function drawNavLabel(text, anchorX, anchorY) {
+          const labelWidth = ctx.measureText(text).width;
+          const labelHeight = Number.parseFloat(ctx.font) || 10;
+          const verticalGap = labelHeight + 3;
+          const candidates = [[anchorX, anchorY]];
+          for (let step = 1; step <= 3; step++) {
+            candidates.push([anchorX, anchorY - verticalGap * step], [anchorX, anchorY + verticalGap * step]);
+          }
+          for (const direction of [-1, 1]) {
+            const x = anchorX + direction * (labelWidth + 4);
+            candidates.push([x, anchorY]);
+            for (let step = 1; step <= 3; step++) {
+              candidates.push([x, anchorY - verticalGap * step], [x, anchorY + verticalGap * step]);
+            }
+          }
+
+          for (const [x, y] of candidates) {
+            const availableWidth = width - x - 2;
+            if (availableWidth <= 0) continue;
+            const renderedWidth = Math.min(labelWidth, availableWidth);
+            const rect = { left: x - 2, top: y - labelHeight - 2, right: x + renderedWidth + 2, bottom: y + 2 };
+            if (rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) continue;
+            if (navLabelRects.some((placed) =>
+              rect.left < placed.right && rect.right > placed.left &&
+              rect.top < placed.bottom && rect.bottom > placed.top
+            )) continue;
+
+            navLabelRects.push(rect);
+            ctx.save();
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'bottom';
+            drawOutlinedText(text, x, y, availableWidth);
+            ctx.restore();
+            return true;
+          }
+          return false;
+        }
+
+        function drawSystemZones(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP) {
+          if (!Array.isArray(OSState.systemZones) || !Array.isArray(OSState.bodies)) return;
+          ctx.save();
+          ctx.font = '9px "Courier New", Courier, monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+
+          for (const zone of OSState.systemZones) {
+            if (!zone.extreme && hiddenSystemZoneIds.has(zone.id)) continue;
+            const centerBody = OSState.bodies.find((body) => body && body.id === zone.centerBodyId);
+            if (!centerBody) continue;
+
+            const center = { x: centerBody.x, y: centerBody.y, z: centerBody.z };
+            const strokeColor = zone.extreme
+              ? 'rgba(190, 120, 255, 0.95)'
+              : zone.severity === 'DANGER'
+                ? 'rgba(255, 75, 75, 0.82)'
+                : zone.severity === 'CAUTION'
+                  ? 'rgba(255, 174, 64, 0.78)'
+                  : zone.category === 'ASTEROID BELT'
+                    ? 'rgba(255, 218, 112, 0.68)'
+                    : 'rgba(92, 225, 230, 0.68)';
+            ctx.strokeStyle = strokeColor;
+            ctx.fillStyle = strokeColor;
+            ctx.lineWidth = zone.extreme ? 1.6 : 1.15;
+            ctx.setLineDash(zone.extreme ? [2, 2] : zone.severity === 'DANGER' ? [6, 3] : [3, 4]);
+
+            let labelPoint = center;
+            const drawSphere = (radius) => {
+              const projectedRadius = radius * zoom * fov / CAMERA_DIST;
+              if (!Number.isFinite(projectedRadius) || projectedRadius > MAX_SCREEN_COORD) return;
+              if (zone.extreme && projectedRadius < 5) {
+                const centerCam = worldOffsetToCamSpace(
+                  center.x - ship.pos.x,
+                  center.y - ship.pos.y,
+                  center.z - ship.pos.z,
+                  cosCamY, sinCamY, cosCamP, sinCamP
+                );
+                if (centerCam.zCam >= NEAR_PLANE) {
+                  const centerScreen = projectCamPoint(centerCam, fov, cx, cy);
+                  ctx.beginPath();
+                  ctx.arc(centerScreen.sx, centerScreen.sy, 5, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+                return;
+              }
+              if (projectedRadius < 5) return;
+              const segments = clampVal(Math.ceil(projectedRadius / 5), 32, 96);
+              for (let plane = 0; plane < 3; plane++) {
+                for (let k = 0; k < segments; k++) {
+                  const a0 = (k / segments) * Math.PI * 2;
+                  const a1 = ((k + 1) / segments) * Math.PI * 2;
+                  const c0 = Math.cos(a0) * radius;
+                  const s0 = Math.sin(a0) * radius;
+                  const c1 = Math.cos(a1) * radius;
+                  const s1 = Math.sin(a1) * radius;
+                  const p0 = plane === 0
+                    ? { x: center.x + c0, y: center.y, z: center.z + s0 }
+                    : plane === 1
+                      ? { x: center.x + c0, y: center.y + s0, z: center.z }
+                      : { x: center.x, y: center.y + c0, z: center.z + s0 };
+                  const p1 = plane === 0
+                    ? { x: center.x + c1, y: center.y, z: center.z + s1 }
+                    : plane === 1
+                      ? { x: center.x + c1, y: center.y + s1, z: center.z }
+                      : { x: center.x, y: center.y + c1, z: center.z + s1 };
+                  strokeWorldSegment(
+                    p0.x - ship.pos.x, p0.y - ship.pos.y, p0.z - ship.pos.z,
+                    p1.x - ship.pos.x, p1.y - ship.pos.y, p1.z - ship.pos.z,
+                    fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP
+                  );
+                }
+              }
+              labelPoint = { x: center.x + radius, y: center.y, z: center.z };
+            };
+
+            const drawRing = (radius) => {
+              const projectedRadius = radius * zoom * fov / CAMERA_DIST;
+              if (!Number.isFinite(projectedRadius) || projectedRadius < 5 || projectedRadius > MAX_SCREEN_COORD) return;
+              const segments = clampVal(Math.ceil(projectedRadius / 5), 36, 120);
+              const inclination = Number(zone.inclination) || 0;
+              const ascendingNode = Number(zone.ascendingNode) || 0;
+              const ci = Math.cos(inclination);
+              const si = Math.sin(inclination);
+              const cn = Math.cos(ascendingNode);
+              const sn = Math.sin(ascendingNode);
+              const pointAt = (angle) => {
+                const px = radius * Math.cos(angle);
+                const pz = radius * Math.sin(angle);
+                return {
+                  x: center.x + cn * px - sn * pz * ci,
+                  y: center.y + pz * si,
+                  z: center.z + sn * px + cn * pz * ci
+                };
+              };
+              let previous = pointAt(0);
+              for (let k = 1; k <= segments; k++) {
+                const next = pointAt((k / segments) * Math.PI * 2);
+                strokeWorldSegment(
+                  previous.x - ship.pos.x, previous.y - ship.pos.y, previous.z - ship.pos.z,
+                  next.x - ship.pos.x, next.y - ship.pos.y, next.z - ship.pos.z,
+                  fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP
+                );
+                previous = next;
+              }
+              if (radius > (labelPoint.x - center.x)) {
+                labelPoint = pointAt(0);
+              }
+            };
+
+            if (zone.shape === 'sphere') {
+              drawSphere(zone.radius);
+            } else if (zone.shape === 'annulus') {
+              drawRing(zone.innerRadius);
+              drawRing(zone.outerRadius);
+            } else if (zone.shape === 'polar-cone') {
+              const projectedLength = zone.length * zoom * fov / CAMERA_DIST;
+              if (Number.isFinite(projectedLength) && projectedLength >= 5 && projectedLength <= MAX_SCREEN_COORD) {
+                const coneSegments = 24;
+                const rings = [0.25, 0.5, 0.75, 1];
+                const axisInclination = Number(zone.axisInclination) || 0;
+                const axisAscendingNode = Number(zone.axisAscendingNode) || 0;
+                const ci = Math.cos(axisInclination);
+                const si = Math.sin(axisInclination);
+                const cn = Math.cos(axisAscendingNode);
+                const sn = Math.sin(axisAscendingNode);
+                const conePoint = (x, y, z) => {
+                  const tiltedX = ci * x - si * y;
+                  const tiltedY = si * x + ci * y;
+                  return {
+                    x: center.x + cn * tiltedX + sn * z,
+                    y: center.y + tiltedY,
+                    z: center.z - sn * tiltedX + cn * z
+                  };
+                };
+                for (const direction of [-1, 1]) {
+                  let previousRing = null;
+                  for (const scale of rings) {
+                    const ringRadius = zone.length * scale * Math.tan(zone.halfAngle);
+                    const currentRing = [];
+                    for (let k = 0; k <= coneSegments; k++) {
+                      const angle = (k / coneSegments) * Math.PI * 2;
+                      currentRing.push(conePoint(
+                        ringRadius * Math.cos(angle),
+                        direction * zone.length * scale,
+                        ringRadius * Math.sin(angle)
+                      ));
+                    }
+                    for (let k = 0; k < coneSegments; k++) {
+                      const a = currentRing[k];
+                      const b = currentRing[k + 1];
+                      strokeWorldSegment(
+                        a.x - ship.pos.x, a.y - ship.pos.y, a.z - ship.pos.z,
+                        b.x - ship.pos.x, b.y - ship.pos.y, b.z - ship.pos.z,
+                        fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP
+                      );
+                    }
+                    if (previousRing) {
+                      for (let k = 0; k < coneSegments; k += 3) {
+                        const a = previousRing[k];
+                        const b = currentRing[k];
+                        strokeWorldSegment(
+                          a.x - ship.pos.x, a.y - ship.pos.y, a.z - ship.pos.z,
+                          b.x - ship.pos.x, b.y - ship.pos.y, b.z - ship.pos.z,
+                          fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP
+                        );
+                      }
+                    }
+                    previousRing = currentRing;
+                  }
+                  if (direction === 1) {
+                    labelPoint = conePoint(0, zone.length, 0);
+                  }
+                }
+              }
+            }
+
+            const labelCam = worldOffsetToCamSpace(
+              labelPoint.x - ship.pos.x,
+              labelPoint.y - ship.pos.y,
+              labelPoint.z - ship.pos.z,
+              cosCamY, sinCamY, cosCamP, sinCamP
+            );
+            if (labelCam.zCam >= NEAR_PLANE) {
+              const labelScreen = projectCamPoint(labelCam, fov, cx, cy);
+              if (!hiddenSystemZoneNameIds.has(zone.id)
+                && labelScreen.sx >= 0 && labelScreen.sx < width && labelScreen.sy >= 0 && labelScreen.sy < height) {
+                drawNavLabel(zone.label, labelScreen.sx + 4, labelScreen.sy - 4);
+              }
+            }
+          }
+
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
         function drawBodies(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP) {
           if (!Array.isArray(OSState.bodies) || OSState.bodies.length === 0) return;
 
@@ -5780,11 +6753,11 @@
           ctx.font = '10px "Courier New", Courier, monospace';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'bottom';
-          const sunBody = OSState.bodies.find((q) => q && q.name === 'SUN') || null;
+          const sunBody = OSState.bodies.find(isStarBody) || null;
 
           for (let i = 0; i < OSState.bodies.length; i++) {
             const b = OSState.bodies[i];
-            const isSatellite = Boolean(b.orbit && b.orbit.parent && b.orbit.parent.name !== 'SUN');
+            const isSatellite = Boolean(b.orbit && b.orbit.parent && !isStarBody(b.orbit.parent));
             const satelliteOrbitPx = isSatellite ? (b.orbit.a * zoom * fov) / CAMERA_DIST : Infinity;
             if (isSatellite && satelliteOrbitPx < 5 && b.id !== ship.selectedNavBodyId) continue;
             const ox = b.x - ship.pos.x;
@@ -5797,7 +6770,7 @@
 
             const r = b.radius || 5;
             const isLocked = ship.tidalLockBodyId === b.id;
-            const isSun = b.name === 'SUN';
+            const isSun = isStarBody(b);
             const rPxTrue = (r * zoom * fov) / Math.max(NEAR_PLANE, centerCam.zCam);
             const rPx = clampVal(rPxTrue, 3, 6000);
             const onScreen = pCenter.sx >= -rPx - 60 && pCenter.sx <= width + rPx + 60 &&
@@ -5859,7 +6832,7 @@
             const labelSatellite = !isSatellite || b.radius * 1000 >= 50 || b.id === ship.selectedNavBodyId;
             if (labelSatellite) {
               ctx.fillStyle = isLocked ? '#4af626' : isSun ? '#ffd166' : '#5ce1e6';
-              ctx.fillText(isLocked ? `${b.name} [TLOCK]` : b.name, pCenter.sx + rPx + 4, pCenter.sy - 2);
+              drawNavLabel(isLocked ? `${b.name} [TLOCK]` : b.name, pCenter.sx + rPx + 4, pCenter.sy - 2);
             }
           }
 
@@ -5920,7 +6893,7 @@
             ctx.beginPath();
             ctx.arc(gs.sx, gs.sy, 1.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillText(`${b.name} @N${nIdx + 1}`, gs.sx + rPx + 3, gs.sy - 3);
+            drawNavLabel(`${b.name} @N${nIdx + 1}`, gs.sx + rPx + 3, gs.sy - 3);
           }
           ctx.restore();
         }
@@ -5995,7 +6968,7 @@
             ctx.beginPath();
             ctx.arc(sPt.sx, sPt.sy, 3, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillText(ap.type, sPt.sx + 4, sPt.sy - 3);
+            drawNavLabel(ap.type, sPt.sx + 4, sPt.sy - 3);
           }
 
           if (nodes.length > 0) {
@@ -6092,7 +7065,7 @@
               ctx.arc(nScr.sx, nScr.sy, 2, 0, Math.PI * 2);
               ctx.fill();
               const nodePrefix = node.guideType === 'gravity-assist' ? 'GA' : node.guideType === 'orbit-capture' ? 'OR' : node.guideType === 'encounter' ? 'E' : 'N';
-              ctx.fillText(`${nodePrefix}${nIdx + 1}${node.armed ? '[A]' : ''}`, nScr.sx + 7, nScr.sy - 4);
+              drawNavLabel(`${nodePrefix}${nIdx + 1}${node.armed ? '[A]' : ''}`, nScr.sx + 7, nScr.sy - 4);
 
               if (node.guideType === 'encounter' && node.guideEncounterPos) {
                 const encounterShift = shiftAt(Number(node.guideEncounterTime) || 0);
@@ -6113,7 +7086,7 @@
                   ctx.moveTo(encounterScreen.sx, encounterScreen.sy - 10);
                   ctx.lineTo(encounterScreen.sx, encounterScreen.sy + 10);
                   ctx.stroke();
-                  ctx.fillText('SOI', encounterScreen.sx + 9, encounterScreen.sy - 7);
+                  drawNavLabel('SOI', encounterScreen.sx + 9, encounterScreen.sy - 7);
                 }
               }
             }
@@ -6254,8 +7227,12 @@
             ctx.strokeStyle = '#ffb000';
             ctx.lineWidth = isBlueBeacon ? 1.5 : 2.2;
             strokeWorldSegment(
-              baseWorld.x, baseWorld.y, baseWorld.z,
-              tipWorld.x, tipWorld.y, tipWorld.z,
+              baseWorld.x + cameraViewOffset.x,
+              baseWorld.y + cameraViewOffset.y,
+              baseWorld.z + cameraViewOffset.z,
+              tipWorld.x + cameraViewOffset.x,
+              tipWorld.y + cameraViewOffset.y,
+              tipWorld.z + cameraViewOffset.z,
               fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP
             );
           }
@@ -6270,8 +7247,12 @@
             ctx.strokeStyle = '#ff5555';
             ctx.lineWidth = 1.6;
             strokeWorldSegment(
-              noseWorld.x, noseWorld.y, noseWorld.z,
-              tipWorld.x, tipWorld.y, tipWorld.z,
+              noseWorld.x + cameraViewOffset.x,
+              noseWorld.y + cameraViewOffset.y,
+              noseWorld.z + cameraViewOffset.z,
+              tipWorld.x + cameraViewOffset.x,
+              tipWorld.y + cameraViewOffset.y,
+              tipWorld.z + cameraViewOffset.z,
               fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP
             );
           }
@@ -6368,6 +7349,10 @@
           ctx.fillRect(0, 0, width, height);
 
           const ship = OSState.ship;
+          const cameraFocusPosition = getCameraFocusPosition(ship);
+          cameraViewOffset.x = cameraFocusPosition.x - ship.pos.x + pan.x;
+          cameraViewOffset.y = cameraFocusPosition.y - ship.pos.y + pan.y;
+          cameraViewOffset.z = cameraFocusPosition.z - ship.pos.z + pan.z;
           const isNodePaused = ship.savedFrameRateBeforeNodeEdit !== null;
           if (isNodePaused) {
             pauseBanner.classList.add('active');
@@ -6400,14 +7385,16 @@
           const shipPitchDeg = Number(ship.rot.pitch) || 0;
           const shipRollDeg = Number(ship.rot.roll) || 0;
 
+          navLabelRects.length = 0;
           drawZoomAdaptiveShiftingGrid(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
           drawBodyOrbits(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
           drawPrecisionZones(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
           drawBodies(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
+          drawSystemZones(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
           drawBluePredictedPathAndChainedNodes(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
           drawFarVelocityVector(ship, fov, cx, cy, cosCamY, sinCamY, cosCamP, sinCamP);
 
-          const panned = pan.x !== 0 || pan.y !== 0 || pan.z !== 0;
+          const panned = cameraViewOffset.x !== 0 || cameraViewOffset.y !== 0 || cameraViewOffset.z !== 0;
           let shipCam = null;
           if (panned) shipCam = worldOffsetToCamSpace(0, 0, 0, cosCamY, sinCamY, cosCamP, sinCamP);
           ctx.save();
@@ -6438,20 +7425,20 @@
           ctx.textAlign = 'left';
           ctx.textBaseline = 'top';
           ctx.fillStyle = isBlueBeacon ? '#66b2ff' : '#FFFFFF';
-          ctx.fillText(
+          drawOutlinedText(
             `NAVMAP // ${isBlueBeacon ? 'BEACON' : '1:1 HULL'} // ${ship.mode}${ship.orbitalFrameRef ? ' [ORB-REF]' : ''}${tlockTag}${nodeCount > 0 ? ` [${nodeCount}N]` : ''}${pathTag}`,
             8,
             8
           );
           ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-          ctx.fillText(
+          drawOutlinedText(
             `CAM Y:${degYaw.toFixed(0).padStart(3, '0')}° P:${degPitch >= 0 ? '+' : ''}${degPitch.toFixed(0)}° ZM:${zmStr}x${isNodePaused ? ' [PAUSED]' : ''}${(pan.x || pan.y || pan.z) ? ` PAN:${(Math.hypot(pan.x, pan.y, pan.z) * 1000).toExponential(2)}km [C=RECENTER]` : ''}`,
             8,
             21
           );
 
           // Solar-system status: distance from the Sun, bound / escape state, warp and view scale
-          const sunB = OSState.bodies.find((b) => b && b.name === 'SUN');
+          const sunB = OSState.bodies.find(isStarBody);
           const warpNow = Number(ship.timeWarp) || 1;
           const wuppNow = CAMERA_DIST / (fov * Math.max(1e-12, zoom));
           const fBody = getFrameBody(ship.pos, OSState.bodies);
@@ -6464,16 +7451,18 @@
             const vs = Math.hypot(ship.vel.x, ship.vel.y, ship.vel.z);
             const muS = getBodyMu(sunB);
             const eps = 0.5 * vs * vs - muS / Math.max(1e-9, rs);
-            const state = eps >= 0 ? (rs > HELIOPAUSE_U ? 'LEFT SOLAR SYSTEM' : 'ESCAPING SOL') : 'BOUND TO SOL';
+            const state = eps >= 0
+              ? (rs > HELIOPAUSE_U ? 'LEFT SYSTEM' : `ESCAPING ${sunB.name}`)
+              : `BOUND TO ${sunB.name}`;
             ctx.fillStyle = eps >= 0 ? '#4af626' : 'rgba(255, 255, 255, 0.85)';
-            ctx.fillText(
-              `SOL ${(rs / AU_U).toFixed(3)} AU // ${(vs * 1000).toFixed(2)} km/s (ESC ${(Math.sqrt(2 * muS / Math.max(1e-9, rs)) * 1000).toFixed(2)}) // ${state}`,
+            drawOutlinedText(
+              `${sunB.name} ${(rs / AU_U).toFixed(3)} AU // ${(vs * 1000).toFixed(2)} km/s (ESC ${(Math.sqrt(2 * muS / Math.max(1e-9, rs)) * 1000).toFixed(2)}) // ${state}`,
               8,
               34
             );
           }
           ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-          ctx.fillText(
+          drawOutlinedText(
             `T+${tDays.toFixed(tDays < 100 ? 2 : 0)}d // WARP x${warpNow}${ship.mode === 'VECTOR_MATCH' || ship.killVelDamping ? ' (LOCKED BY GUIDANCE)' : ''} // ${scaleStr} km/px // FRAME:${fBody ? fBody.name : '-'}`,
             8,
             47
@@ -6490,6 +7479,10 @@
           restoreNodePauseFrameRate(OSState.ship);
           const bIdx = OSState.bodyListeners.indexOf(refreshBodyDropdown);
           if (bIdx !== -1) OSState.bodyListeners.splice(bIdx, 1);
+          const zIdx = OSState.bodyListeners.indexOf(refreshSystemZoneControls);
+          if (zIdx !== -1) OSState.bodyListeners.splice(zIdx, 1);
+          const fIdx = OSState.bodyListeners.indexOf(refreshCameraFocusOptions);
+          if (fIdx !== -1) OSState.bodyListeners.splice(fIdx, 1);
           if (orbitStatusTimer) clearTimeout(orbitStatusTimer);
           if (animFrameId !== null) {
             cancelAnimationFrame(animFrameId);
@@ -6505,6 +7498,8 @@
           }
           window.removeEventListener('resize', onWindowResize);
           bodySel.removeEventListener('change', onBodySelChange);
+          cameraFocusSelect.removeEventListener('change', onCameraFocusChange);
+          zoneToggleBtn.removeEventListener('click', onZoneToggle);
           nodeGuideSelect.removeEventListener('change', onNodeGuideChange);
           encounterHorizonInput.removeEventListener('change', onEncounterHorizonChange);
           orbitPlanBtn.removeEventListener('click', handleOrbitPlan);
@@ -7553,6 +8548,22 @@
             return;
           }
 
+          const rerollMatch = trimmed.match(/^sudo\s+idaii\s+admin\s+system\s+reroll(?:\s+--star-type\s+([A-Za-z0-9_-]+))?$/i);
+          if (rerollMatch) {
+            const requestedType = (rerollMatch[1] || OSState.selectedStarType).toLowerCase();
+            const star = generateStarParameters(requestedType);
+            if (!star) {
+              appendAnsiLine('\x1b[91merror:\x1b[0m unknown star type. Use --star-type main-sequence|main-sequence-o|main-sequence-b|main-sequence-a|main-sequence-f|main-sequence-g|main-sequence-k|main-sequence-m|red-dwarf|orange-dwarf|yellow-dwarf|brown-dwarf|white-dwarf|neutron-star|pulsar|magnetar|black-hole|wolf-rayet');
+              return;
+            }
+            OSState.selectedStarType = requestedType;
+            OSState.generatedStar = star;
+            const result = generatePlanetarySystem(star);
+            spawnInAsteroidBelt();
+            appendAnsiLine(`\x1b[92m[OK]\x1b[0m Rerolled ${OSState.systemName}: ${result.starName} (${star.type}), ${result.starMassSolar.toFixed(2)} solar masses, ${result.planetCount} planets, ${result.zoneCount} zones.`);
+            return;
+          }
+
           if (trimmed === 'idaii --help' || trimmed === 'help') {
             appendAnsiLine('\x1b[36mIDAII command reference:\x1b[0m');
             appendAnsiLine('  \x1b[33msudo idaii body add --x <x> --y <y> --z <z> --mass <mass> [--radius <r>] [--name <name>]\x1b[0m Add a gravity body');
@@ -7563,6 +8574,8 @@
             appendAnsiLine('  \x1b[33midaii simulation spawn --scenario asteroid-belt\x1b[0m Respawn in the asteroid belt');
             appendAnsiLine('  \x1b[33midaii simulation reset --scenario solar-system\x1b[0m Rebuild system and respawn');
             appendAnsiLine('  \x1b[33midaii simulation load --system TESTER\x1b[0m          Load the TESTER system and respawn');
+            appendAnsiLine('  \x1b[33msudo idaii admin system reroll [--star-type <type>]\x1b[0m Reroll system and respawn');
+            appendAnsiLine('  \x1b[90mStar types: main-sequence, spectral subclasses O-M, red/orange/yellow/brown/white dwarf, neutron star, pulsar, magnetar, black hole, Wolf-Rayet\x1b[0m');
             appendAnsiLine('  \x1b[33midaii program list\x1b[0m                             List registered programs');
             appendAnsiLine('  \x1b[33midaii program launch <name>\x1b[0m                    Launch or focus a program');
             appendAnsiLine('  \x1b[33midaii config get /etc/idaii/computer.conf --key frame-rate\x1b[0m Read frame rate');
