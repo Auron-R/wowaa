@@ -386,6 +386,14 @@
       user-select: text;
     }
 
+    .console-art {
+      overflow-x: auto;
+      margin: 0 0 2px;
+      font: inherit;
+      white-space: pre;
+      user-select: text;
+    }
+
     .console-input-row {
       display: flex;
       align-items: center;
@@ -1171,6 +1179,7 @@
         focusedId: null,
         ship: ShipState,
         aiName: 'IDAII',
+        systemName: 'TESTER',
         bodies: [],
         precisionZones: [],
         manualPrecisionZones: [],
@@ -7349,6 +7358,14 @@
           termEl.scrollTop = termEl.scrollHeight;
         }
 
+        function appendConsoleArt(art) {
+          const artEl = document.createElement('pre');
+          artEl.className = 'console-art';
+          artEl.textContent = art;
+          historyEl.appendChild(artEl);
+          termEl.scrollTop = termEl.scrollHeight;
+        }
+
         function executeCommand(rawCmd) {
           const trimmed = rawCmd.trim();
           appendAnsiLine(`\x1b[32midaii@idaii-pnn:~$\x1b[0m \x1b[37m${rawCmd}\x1b[0m`);
@@ -7523,6 +7540,19 @@
             return;
           }
 
+          const loadSystemMatch = trimmed.match(/^idaii\s+simulation\s+load\s+--system\s+([A-Za-z0-9_-]+)$/i);
+          if (loadSystemMatch) {
+            const requestedSystem = loadSystemMatch[1].toUpperCase();
+            if (requestedSystem !== OSState.systemName) {
+              appendAnsiLine(`\x1b[91merror:\x1b[0m unknown system '${loadSystemMatch[1]}' (available: ${OSState.systemName})`);
+              return;
+            }
+            buildSolarSystem();
+            spawnInAsteroidBelt();
+            appendAnsiLine(`\x1b[92m[OK]\x1b[0m Loaded \x1b[33m${OSState.systemName}\x1b[0m; ship ready in the asteroid belt.`);
+            return;
+          }
+
           if (trimmed === 'idaii --help' || trimmed === 'help') {
             appendAnsiLine('\x1b[36mIDAII command reference:\x1b[0m');
             appendAnsiLine('  \x1b[33msudo idaii body add --x <x> --y <y> --z <z> --mass <mass> [--radius <r>] [--name <name>]\x1b[0m Add a gravity body');
@@ -7532,6 +7562,7 @@
             appendAnsiLine('  \x1b[33midaii navmap zoom <preset|factor>\x1b[0m              Set NavMap zoom');
             appendAnsiLine('  \x1b[33midaii simulation spawn --scenario asteroid-belt\x1b[0m Respawn in the asteroid belt');
             appendAnsiLine('  \x1b[33midaii simulation reset --scenario solar-system\x1b[0m Rebuild system and respawn');
+            appendAnsiLine('  \x1b[33midaii simulation load --system TESTER\x1b[0m          Load the TESTER system and respawn');
             appendAnsiLine('  \x1b[33midaii program list\x1b[0m                             List registered programs');
             appendAnsiLine('  \x1b[33midaii program launch <name>\x1b[0m                    Launch or focus a program');
             appendAnsiLine('  \x1b[33midaii config get /etc/idaii/computer.conf --key frame-rate\x1b[0m Read frame rate');
@@ -7591,7 +7622,10 @@
         termEl.addEventListener('click', onTermClick);
 
         appendAnsiLine('\x1b[36mIDAII/PNN Debian 12 (bookworm) TTY1\x1b[0m');
-        appendAnsiLine('\x1b[90mRun idaii --help for available commands.\x1b[0m');
+        appendAnsiLine('\x1b[92mGood luck to ya!\x1b[0m');
+        appendConsoleArt("      |\\      _,,,---,,_\nZZZzz /,`.-'`'    -.  ;-;;,_\n     |,4-  ) )-,_. ,\\ (  `'-'\n    '---''(_/--'  `-'\\_)");
+        appendAnsiLine('\x1b[90m                         -The programmer\x1b[0m');
+        appendAnsiLine('\x1b[90mRun idaii --help for commands, or load your system with: idaii simulation load --system TESTER\x1b[0m');
 
         return {
           runCommand: executeCommand,
